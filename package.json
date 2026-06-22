@@ -1,0 +1,14 @@
+{
+  "name": "ecommerce-dashboard",
+  "version": "1.0.0",
+  "description": "电商实时经营大屏 - 后端 + 前端",
+  "scripts": {
+    "install:all": "npm install && cd server && npm install && cd ../client && npm install",
+    "dev:server": "cd server && npm run dev",
+    "dev:client": "cd client && npm run dev",
+    "build:client": "cd client && npm run build",
+    "start": "cd server && npm start"
+  },
+  "author": "",
+  "license": "MIT"
+}

@@ -1,0 +1,14 @@
+node_modules
+dist
+data
+*.db
+*.db-wal
+*.db-shm
+*.tsbuildinfo
+client/vite.config.js
+client/vite.config.d.ts
+.DS_Store
+.vite
+*.log
+.env
+.env.local

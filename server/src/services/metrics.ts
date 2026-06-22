@@ -170,7 +170,7 @@ export function getTopProducts(limit = 10, categoryId?: number | null): ProductR
     AND o.status IN ('paid', 'shipped', 'completed')
     ${clause}
     GROUP BY p.id
-    ORDER BY sales_amount DESC, quantity DESC
+    ORDER BY quantity DESC, sales_amount DESC
     LIMIT ?
   `;
 

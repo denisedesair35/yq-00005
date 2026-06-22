@@ -108,23 +108,47 @@ export function getCoreMetrics(categoryId?: number | null, rangeType: TimeRangeT
   const salesParams = [range.start, range.end, ...VALID_ORDER_STATUSES, ...params];
   const salesRow: any = db.prepare(salesSql).get(...salesParams);
 
-  const refundSql = `
-    SELECT
-      COUNT(DISTINCT o.id) AS refund_count,
-      COALESCE(SUM(o.refund_amount), 0) AS refund_amount
-    FROM orders o
-    INNER JOIN order_items oi ON oi.order_id = o.id
-    WHERE o.created_at >= ? AND o.created_at < ?
-    AND o.status = ?
-    ${clause}
-  `;
-  const refundParams = [range.start, range.end, REFUND_ORDER_STATUS, ...params];
-  const refundRow: any = db.prepare(refundSql).get(...refundParams);
+  let refundOrderCount = 0;
+  let refundAmount = 0;
+
+  if (!categoryId || categoryId <= 0) {
+    const refundSql = `
+      SELECT
+        COUNT(*) AS refund_count,
+        COALESCE(SUM(refund_amount), 0) AS refund_amount
+      FROM orders
+      WHERE created_at >= ? AND created_at < ?
+      AND status = ?
+    `;
+    const refundRow: any = db.prepare(refundSql).get(range.start, range.end, REFUND_ORDER_STATUS);
+    refundOrderCount = Number(refundRow.refund_count || 0);
+    refundAmount = Number(refundRow.refund_amount || 0);
+  } else {
+    const refundOrderIdsSql = `
+      SELECT DISTINCT o.id
+      FROM orders o
+      INNER JOIN order_items oi ON oi.order_id = o.id
+      WHERE o.created_at >= ? AND o.created_at < ?
+      AND o.status = ?
+      ${clause}
+    `;
+    const refundOrderIds: any[] = db.prepare(refundOrderIdsSql).all(range.start, range.end, REFUND_ORDER_STATUS, ...params);
+    refundOrderCount = refundOrderIds.length;
+
+    if (refundOrderCount > 0) {
+      const placeholders = refundOrderIds.map(() => '?').join(',');
+      const refundAmountSql = `
+        SELECT COALESCE(SUM(refund_amount), 0) AS refund_amount
+        FROM orders
+        WHERE id IN (${placeholders})
+      `;
+      const refundAmountRow: any = db.prepare(refundAmountSql).get(...refundOrderIds.map(r => r.id));
+      refundAmount = Number(refundAmountRow.refund_amount || 0);
+    }
+  }
 
   const orderCount = Number(salesRow.order_count || 0);
   const totalSales = Number(salesRow.total_sales || 0);
-  const refundOrderCount = Number(refundRow.refund_count || 0);
-  const refundAmount = Number(refundRow.refund_amount || 0);
   const totalOrderCount = orderCount + refundOrderCount;
   const refundRate = totalOrderCount > 0 ? Number(((refundOrderCount / totalOrderCount) * 100).toFixed(2)) : 0;
 
@@ -421,27 +445,51 @@ export function getRefundMetrics(categoryId?: number | null, rangeType: TimeRang
   const validParams = [range.start, range.end, ...VALID_ORDER_STATUSES, ...params];
   const validRow: any = db.prepare(validSql).get(...validParams);
 
-  const refundSql = `
-    SELECT
-      COUNT(DISTINCT o.id) AS refund_count,
-      COALESCE(SUM(o.refund_amount), 0) AS refund_amount
-    FROM orders o
-    INNER JOIN order_items oi ON oi.order_id = o.id
-    WHERE o.created_at >= ? AND o.created_at < ?
-    AND o.status = ?
-    ${clause}
-  `;
-  const refundParams = [range.start, range.end, REFUND_ORDER_STATUS, ...params];
-  const refundRow: any = db.prepare(refundSql).get(...refundParams);
+  let refundOrderCount = 0;
+  let refundAmount = 0;
+
+  if (!categoryId || categoryId <= 0) {
+    const refundSql = `
+      SELECT
+        COUNT(*) AS refund_count,
+        COALESCE(SUM(refund_amount), 0) AS refund_amount
+      FROM orders
+      WHERE created_at >= ? AND created_at < ?
+      AND status = ?
+    `;
+    const refundRow: any = db.prepare(refundSql).get(range.start, range.end, REFUND_ORDER_STATUS);
+    refundOrderCount = Number(refundRow.refund_count || 0);
+    refundAmount = Number(refundRow.refund_amount || 0);
+  } else {
+    const refundOrderIdsSql = `
+      SELECT DISTINCT o.id
+      FROM orders o
+      INNER JOIN order_items oi ON oi.order_id = o.id
+      WHERE o.created_at >= ? AND o.created_at < ?
+      AND o.status = ?
+      ${clause}
+    `;
+    const refundOrderIds: any[] = db.prepare(refundOrderIdsSql).all(range.start, range.end, REFUND_ORDER_STATUS, ...params);
+    refundOrderCount = refundOrderIds.length;
+
+    if (refundOrderCount > 0) {
+      const placeholders = refundOrderIds.map(() => '?').join(',');
+      const refundAmountSql = `
+        SELECT COALESCE(SUM(refund_amount), 0) AS refund_amount
+        FROM orders
+        WHERE id IN (${placeholders})
+      `;
+      const refundAmountRow: any = db.prepare(refundAmountSql).get(...refundOrderIds.map(r => r.id));
+      refundAmount = Number(refundAmountRow.refund_amount || 0);
+    }
+  }
 
   const validCount = Number(validRow.valid_count || 0);
-  const refundCount = Number(refundRow.refund_count || 0);
-  const refundAmount = Number(refundRow.refund_amount || 0);
-  const totalOrderCount = validCount + refundCount;
-  const refundRate = totalOrderCount > 0 ? Number(((refundCount / totalOrderCount) * 100).toFixed(2)) : 0;
+  const totalOrderCount = validCount + refundOrderCount;
+  const refundRate = totalOrderCount > 0 ? Number(((refundOrderCount / totalOrderCount) * 100).toFixed(2)) : 0;
 
   return {
-    refundOrderCount: refundCount,
+    refundOrderCount,
     refundAmount,
     refundRate,
     totalOrderCount,
@@ -461,22 +509,37 @@ export function getCategoryRefundRank(categoryId?: number | null, rangeType: Tim
   const range = resolveTimeRange(rangeType);
   const { clause, params } = buildCategoryFilter(categoryId);
 
+  const orderFilter = !categoryId || categoryId <= 0 ? '' : `
+    AND o.id IN (
+      SELECT DISTINCT o2.id
+      FROM orders o2
+      INNER JOIN order_items oi2 ON oi2.order_id = o2.id
+      WHERE o2.created_at >= ? AND o2.created_at < ?
+      AND o2.status = ?
+      ${clause}
+    )
+  `;
+
+  const orderFilterParams = !categoryId || categoryId <= 0 ? [] : [range.start, range.end, REFUND_ORDER_STATUS, ...params];
+
   const sql = `
     SELECT
       c.id AS category_id,
       c.name AS category_name,
-      COALESCE(SUM(o.refund_amount), 0) AS refund_amount,
+      COALESCE(SUM(oi.subtotal), 0) AS refund_amount,
       COUNT(DISTINCT o.id) AS refund_order_count
     FROM orders o
     INNER JOIN order_items oi ON oi.order_id = o.id
     INNER JOIN categories c ON c.id = oi.category_id
     WHERE o.created_at >= ? AND o.created_at < ?
     AND o.status = ?
-    ${clause}
+    ${orderFilter}
     GROUP BY c.id
     ORDER BY refund_amount DESC
   `;
-  const rows: any[] = db.prepare(sql).all(range.start, range.end, REFUND_ORDER_STATUS, ...params);
+
+  const allParams = [range.start, range.end, REFUND_ORDER_STATUS, ...orderFilterParams];
+  const rows: any[] = db.prepare(sql).all(...allParams);
 
   const totalRefund = rows.reduce((sum, r) => sum + Number(r.refund_amount || 0), 0);
 

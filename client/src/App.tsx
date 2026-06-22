@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Category, DashboardData } from './types';
+import type { Category, DashboardData, TimeRangeType } from './types';
 import { getDashboardData } from './services/api';
 import { MetricCards } from './components/MetricCards';
 import { TrendChart } from './components/TrendChart';
 import { CategoryPie } from './components/CategoryPie';
 import { ProductRankList } from './components/ProductRankList';
 import { LowStockList } from './components/LowStockList';
+import { RefundAnalysis } from './components/RefundAnalysis';
 
 function pad(n: number, len = 2): string {
   return String(n).padStart(len, '0');
@@ -18,9 +19,16 @@ function formatNow(d: Date): string {
 const REFRESH_MS = 30_000;
 const CATEGORY_ALL: Category = { id: 0, name: '全部类目' };
 
+const TIME_RANGE_OPTIONS: { value: TimeRangeType; label: string }[] = [
+  { value: 'today', label: '今日' },
+  { value: '7days', label: '近 7 天' },
+  { value: '30days', label: '近 30 天' },
+];
+
 const App: React.FC = () => {
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<number>(0);
+  const [selectedRangeType, setSelectedRangeType] = useState<TimeRangeType>('today');
   const [dashData, setDashData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -31,11 +39,11 @@ const App: React.FC = () => {
     return categories.find(c => c.id === selectedCategoryId) ?? CATEGORY_ALL;
   }, [categories, selectedCategoryId]);
 
-  const fetchData = useCallback(async (catId: number) => {
+  const fetchData = useCallback(async (catId: number, rangeType: TimeRangeType) => {
     try {
       setLoading(true);
       setError(null);
-      const data = await getDashboardData(catId || undefined);
+      const data = await getDashboardData(catId || undefined, rangeType);
       setDashData(data);
       if (data.categories?.length && !categories.length) {
         setCategories(data.categories);
@@ -49,13 +57,13 @@ const App: React.FC = () => {
   }, [categories.length]);
 
   useEffect(() => {
-    fetchData(selectedCategoryId);
-  }, [fetchData, selectedCategoryId]);
+    fetchData(selectedCategoryId, selectedRangeType);
+  }, [fetchData, selectedCategoryId, selectedRangeType]);
 
   useEffect(() => {
-    const t = setInterval(() => fetchData(selectedCategoryId), REFRESH_MS);
+    const t = setInterval(() => fetchData(selectedCategoryId, selectedRangeType), REFRESH_MS);
     return () => clearInterval(t);
-  }, [fetchData, selectedCategoryId]);
+  }, [fetchData, selectedCategoryId, selectedRangeType]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -73,6 +81,10 @@ const App: React.FC = () => {
     setSelectedCategoryId(id);
   };
 
+  const onRangeChange = (value: TimeRangeType) => {
+    setSelectedRangeType(value);
+  };
+
   return (
     <div className="dashboard">
       <header className="dashboard-header">
@@ -81,6 +93,20 @@ const App: React.FC = () => {
           <div className="header-time">
             <span className="date">{dateStr}</span>
             <span>{formatNow(now)}</span>
+          </div>
+          <div className="time-range-filter">
+            <label htmlFor="timeRangeSelect">时间范围：</label>
+            <div className="time-range-tabs">
+              {TIME_RANGE_OPTIONS.map(opt => (
+                <button
+                  key={opt.value}
+                  className={`time-range-tab ${selectedRangeType === opt.value ? 'active' : ''}`}
+                  onClick={() => onRangeChange(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="category-filter">
             <label htmlFor="categorySelect">类目筛选：</label>
@@ -117,11 +143,15 @@ const App: React.FC = () => {
 
         {dashData && (
           <>
-            <MetricCards data={dashData.metrics} />
-            <TrendChart data={dashData.trend} />
+            <MetricCards data={dashData.metrics} rangeType={dashData.rangeType} />
+            <TrendChart data={dashData.trend} rangeType={dashData.rangeType} />
             <CategoryPie data={dashData.categorySales} />
             <ProductRankList data={dashData.topProducts} />
             <LowStockList data={dashData.lowStock} />
+            <RefundAnalysis
+              metrics={dashData.refundMetrics}
+              categoryRank={dashData.categoryRefundRank}
+            />
           </>
         )}
       </main>

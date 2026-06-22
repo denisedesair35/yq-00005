@@ -1,8 +1,9 @@
 import React from 'react';
-import type { CoreMetrics } from '../types';
+import type { CoreMetrics, TimeRangeType } from '../types';
 
 interface Props {
   data: CoreMetrics;
+  rangeType: TimeRangeType;
 }
 
 function formatMoney(n: number): string {
@@ -17,14 +18,28 @@ function moneyUnit(n: number): string {
   return '元';
 }
 
-export const MetricCards: React.FC<Props> = ({ data }) => {
+function getRangeLabel(rangeType: TimeRangeType): string {
+  switch (rangeType) {
+    case '7days':
+      return '近7天';
+    case '30days':
+      return '近30天';
+    case 'today':
+    default:
+      return '今日';
+  }
+}
+
+export const MetricCards: React.FC<Props> = ({ data, rangeType }) => {
+  const rangeLabel = getRangeLabel(rangeType);
+
   return (
     <div className="metrics-row">
       <div className="metric-card sales">
         <div className="corner-br" />
         <div className="metric-label">
           <span className="dot" />
-          今日销售额
+          {rangeLabel}销售额
         </div>
         <div className="metric-value">
           {formatMoney(data.totalSales)}
@@ -37,7 +52,7 @@ export const MetricCards: React.FC<Props> = ({ data }) => {
         <div className="corner-br" />
         <div className="metric-label">
           <span className="dot" />
-          今日订单数
+          {rangeLabel}订单数
         </div>
         <div className="metric-value">
           {data.orderCount.toLocaleString()}
@@ -63,13 +78,13 @@ export const MetricCards: React.FC<Props> = ({ data }) => {
         <div className="corner-br" />
         <div className="metric-label">
           <span className="dot" />
-          退款订单数
+          {rangeLabel}退款订单
         </div>
         <div className="metric-value">
           {data.refundOrderCount.toLocaleString()}
           <span className="metric-unit">单</span>
         </div>
-        <div className="metric-sub">今日状态为退款的订单</div>
+        <div className="metric-sub">退款率 {data.refundRate.toFixed(2)}%</div>
       </div>
     </div>
   );

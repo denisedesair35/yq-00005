@@ -3,10 +3,15 @@ import {
   getDashboardData,
   getCoreMetrics,
   getHourlySalesTrend,
+  getDailySalesTrend,
   getTopProducts,
   getCategorySales,
   getLowStockAlerts,
   getAllCategories,
+  getRefundMetrics,
+  getCategoryRefundRank,
+  type TimeRangeType,
+  isHourlyRange,
 } from '../services/metrics';
 import { initializeDatabase, isDatabaseInitialized } from '../database/init';
 
@@ -19,6 +24,14 @@ function parseCategoryId(req: Request): number | undefined {
   }
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function parseTimeRange(req: Request): TimeRangeType {
+  const raw = req.query.rangeType;
+  if (raw === 'today' || raw === '7days' || raw === '30days') {
+    return raw;
+  }
+  return 'today';
 }
 
 function ok<T>(res: Response, data: T): void {
@@ -62,7 +75,8 @@ router.get('/categories', (_req, res) => {
 router.get('/metrics', (req, res) => {
   try {
     const cid = parseCategoryId(req);
-    ok(res, getCoreMetrics(cid));
+    const rangeType = parseTimeRange(req);
+    ok(res, getCoreMetrics(cid, rangeType));
   } catch (e: any) {
     fail(res, e.message);
   }
@@ -71,7 +85,18 @@ router.get('/metrics', (req, res) => {
 router.get('/trend/hourly', (req, res) => {
   try {
     const cid = parseCategoryId(req);
-    ok(res, { points: getHourlySalesTrend(cid) });
+    const rangeType = parseTimeRange(req);
+    ok(res, { points: getHourlySalesTrend(cid, rangeType) });
+  } catch (e: any) {
+    fail(res, e.message);
+  }
+});
+
+router.get('/trend/daily', (req, res) => {
+  try {
+    const cid = parseCategoryId(req);
+    const rangeType = parseTimeRange(req);
+    ok(res, { points: getDailySalesTrend(cid, rangeType) });
   } catch (e: any) {
     fail(res, e.message);
   }
@@ -80,8 +105,9 @@ router.get('/trend/hourly', (req, res) => {
 router.get('/products/top', (req, res) => {
   try {
     const cid = parseCategoryId(req);
+    const rangeType = parseTimeRange(req);
     const limit = Math.max(1, Math.min(50, Number(req.query.limit ?? 10)));
-    ok(res, { list: getTopProducts(limit, cid) });
+    ok(res, { list: getTopProducts(limit, cid, rangeType) });
   } catch (e: any) {
     fail(res, e.message);
   }
@@ -90,7 +116,8 @@ router.get('/products/top', (req, res) => {
 router.get('/categories/sales', (req, res) => {
   try {
     const cid = parseCategoryId(req);
-    ok(res, { list: getCategorySales(cid) });
+    const rangeType = parseTimeRange(req);
+    ok(res, { list: getCategorySales(cid, rangeType) });
   } catch (e: any) {
     fail(res, e.message);
   }
@@ -106,10 +133,31 @@ router.get('/inventory/low-stock', (req, res) => {
   }
 });
 
+router.get('/refund/metrics', (req, res) => {
+  try {
+    const cid = parseCategoryId(req);
+    const rangeType = parseTimeRange(req);
+    ok(res, getRefundMetrics(cid, rangeType));
+  } catch (e: any) {
+    fail(res, e.message);
+  }
+});
+
+router.get('/refund/category-rank', (req, res) => {
+  try {
+    const cid = parseCategoryId(req);
+    const rangeType = parseTimeRange(req);
+    ok(res, { list: getCategoryRefundRank(cid, rangeType) });
+  } catch (e: any) {
+    fail(res, e.message);
+  }
+});
+
 router.get('/dashboard', (req, res) => {
   try {
     const cid = parseCategoryId(req);
-    ok(res, getDashboardData(cid));
+    const rangeType = parseTimeRange(req);
+    ok(res, getDashboardData(cid, rangeType));
   } catch (e: any) {
     fail(res, e.message);
   }

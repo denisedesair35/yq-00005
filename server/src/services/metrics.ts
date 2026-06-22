@@ -1,5 +1,14 @@
 import { getDb } from '../database/connection';
 
+export type TimeRangeType = 'today' | '7days' | '30days';
+
+export interface TimeRange {
+  start: string;
+  end: string;
+  startDate: Date;
+  endDate: Date;
+}
+
 function pad(n: number, len = 2): string {
   return String(n).padStart(len, '0');
 }
@@ -8,22 +17,58 @@ function fmtDate(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function getTodayRange(): { start: string; end: string } {
+function fmtDay(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function getTodayRange(): TimeRange {
   const now = new Date();
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const tomorrow = new Date(startOfDay.getTime() + 86400000);
   return {
     start: fmtDate(startOfDay),
     end: fmtDate(tomorrow),
+    startDate: startOfDay,
+    endDate: tomorrow,
   };
 }
 
-function getLast24HoursRange(): { start: string } {
+function getLast24HoursRange(): { start: string; startDate: Date } {
   const now = new Date();
   const start = new Date(now.getTime() - 24 * 3600 * 1000);
   return {
     start: fmtDate(start),
+    startDate: start,
   };
+}
+
+function getDaysAgoRange(days: number): TimeRange {
+  const now = new Date();
+  const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startDay = new Date(endOfDay.getTime() - (days - 1) * 86400000);
+  const endDay = new Date(endOfDay.getTime() + 86400000);
+  return {
+    start: fmtDate(startDay),
+    end: fmtDate(endDay),
+    startDate: startDay,
+    endDate: endDay,
+  };
+}
+
+export function resolveTimeRange(rangeType: TimeRangeType = 'today'): TimeRange {
+  switch (rangeType) {
+    case '7days':
+      return getDaysAgoRange(7);
+    case '30days':
+      return getDaysAgoRange(30);
+    case 'today':
+    default:
+      return getTodayRange();
+  }
+}
+
+export function isHourlyRange(rangeType: TimeRangeType): boolean {
+  return rangeType === 'today';
 }
 
 function buildCategoryFilter(categoryId?: number | null, tablePrefix = 'oi'): { clause: string; params: any[] } {
@@ -33,16 +78,21 @@ function buildCategoryFilter(categoryId?: number | null, tablePrefix = 'oi'): { 
   return { clause: '', params: [] };
 }
 
+const VALID_ORDER_STATUSES = ['paid', 'shipped', 'completed'];
+const REFUND_ORDER_STATUS = 'refunded';
+
 export interface CoreMetrics {
   totalSales: number;
   orderCount: number;
   avgOrderValue: number;
   refundOrderCount: number;
+  refundAmount: number;
+  refundRate: number;
 }
 
-export function getCoreMetrics(categoryId?: number | null): CoreMetrics {
+export function getCoreMetrics(categoryId?: number | null, rangeType: TimeRangeType = 'today'): CoreMetrics {
   const db = getDb();
-  const { start, end } = getTodayRange();
+  const range = resolveTimeRange(rangeType);
   const { clause, params } = buildCategoryFilter(categoryId);
 
   const salesSql = `
@@ -52,31 +102,39 @@ export function getCoreMetrics(categoryId?: number | null): CoreMetrics {
     FROM orders o
     INNER JOIN order_items oi ON oi.order_id = o.id
     WHERE o.created_at >= ? AND o.created_at < ?
-    AND o.status IN ('paid', 'shipped', 'completed')
+    AND o.status IN (${VALID_ORDER_STATUSES.map(() => '?').join(',')})
     ${clause}
   `;
-  const salesParams = [start, end, ...params];
+  const salesParams = [range.start, range.end, ...VALID_ORDER_STATUSES, ...params];
   const salesRow: any = db.prepare(salesSql).get(...salesParams);
 
   const refundSql = `
-    SELECT COUNT(DISTINCT o.id) AS refund_count
+    SELECT
+      COUNT(DISTINCT o.id) AS refund_count,
+      COALESCE(SUM(o.refund_amount), 0) AS refund_amount
     FROM orders o
     INNER JOIN order_items oi ON oi.order_id = o.id
     WHERE o.created_at >= ? AND o.created_at < ?
-    AND o.status = 'refunded'
+    AND o.status = ?
     ${clause}
   `;
-  const refundParams = [start, end, ...params];
+  const refundParams = [range.start, range.end, REFUND_ORDER_STATUS, ...params];
   const refundRow: any = db.prepare(refundSql).get(...refundParams);
 
   const orderCount = Number(salesRow.order_count || 0);
   const totalSales = Number(salesRow.total_sales || 0);
+  const refundOrderCount = Number(refundRow.refund_count || 0);
+  const refundAmount = Number(refundRow.refund_amount || 0);
+  const totalOrderCount = orderCount + refundOrderCount;
+  const refundRate = totalOrderCount > 0 ? Number(((refundOrderCount / totalOrderCount) * 100).toFixed(2)) : 0;
 
   return {
     totalSales,
     orderCount,
     avgOrderValue: orderCount > 0 ? Number((totalSales / orderCount).toFixed(2)) : 0,
-    refundOrderCount: Number(refundRow.refund_count || 0),
+    refundOrderCount,
+    refundAmount,
+    refundRate,
   };
 }
 
@@ -92,7 +150,7 @@ export interface HourlyPoint {
   orders: number;
 }
 
-export function getHourlySalesTrend(categoryId?: number | null): HourlyPoint[] {
+export function getHourlySalesTrend(categoryId?: number | null, rangeType: TimeRangeType = 'today'): HourlyPoint[] {
   const db = getDb();
   const { start } = getLast24HoursRange();
   const { clause, params } = buildCategoryFilter(categoryId);
@@ -105,13 +163,13 @@ export function getHourlySalesTrend(categoryId?: number | null): HourlyPoint[] {
     FROM orders o
     INNER JOIN order_items oi ON oi.order_id = o.id
     WHERE o.created_at >= ?
-    AND o.status IN ('paid', 'shipped', 'completed')
+    AND o.status IN (${VALID_ORDER_STATUSES.map(() => '?').join(',')})
     ${clause}
     GROUP BY hour_bucket
     ORDER BY hour_bucket ASC
   `;
 
-  const rows: any[] = db.prepare(sql).all(start, ...params);
+  const rows: any[] = db.prepare(sql).all(start, ...VALID_ORDER_STATUSES, ...params);
   const agg: Record<string, { sales: number; orders: number }> = {};
   for (const r of rows) {
     agg[String(r.hour_bucket)] = {
@@ -139,6 +197,65 @@ export function getHourlySalesTrend(categoryId?: number | null): HourlyPoint[] {
   return result;
 }
 
+export interface DailyPoint {
+  dayLabel: string;
+  sales: number;
+  orders: number;
+}
+
+export function getDailySalesTrend(categoryId?: number | null, rangeType: TimeRangeType = '7days'): DailyPoint[] {
+  const db = getDb();
+  const range = resolveTimeRange(rangeType);
+  const { clause, params } = buildCategoryFilter(categoryId);
+
+  const sql = `
+    SELECT
+      strftime('%Y-%m-%d', o.created_at) AS day_bucket,
+      COALESCE(SUM(oi.subtotal), 0) AS sales,
+      COUNT(DISTINCT o.id) AS orders
+    FROM orders o
+    INNER JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.created_at >= ? AND o.created_at < ?
+    AND o.status IN (${VALID_ORDER_STATUSES.map(() => '?').join(',')})
+    ${clause}
+    GROUP BY day_bucket
+    ORDER BY day_bucket ASC
+  `;
+
+  const rows: any[] = db.prepare(sql).all(range.start, range.end, ...VALID_ORDER_STATUSES, ...params);
+  const agg: Record<string, { sales: number; orders: number }> = {};
+  for (const r of rows) {
+    agg[String(r.day_bucket)] = {
+      sales: Number(r.sales) || 0,
+      orders: Number(r.orders) || 0,
+    };
+  }
+
+  const result: DailyPoint[] = [];
+  const startDate = new Date(range.startDate.getFullYear(), range.startDate.getMonth(), range.startDate.getDate());
+  const totalDays = Math.ceil((range.endDate.getTime() - startDate.getTime()) / 86400000);
+
+  for (let i = 0; i < totalDays; i++) {
+    const t = new Date(startDate.getTime() + i * 86400000);
+    const key = fmtDay(t);
+    const label = `${pad(t.getMonth() + 1)}/${pad(t.getDate())}`;
+    const d = agg[key] || { sales: 0, orders: 0 };
+    result.push({
+      dayLabel: label,
+      sales: Number(d.sales.toFixed(2)),
+      orders: d.orders,
+    });
+  }
+  return result;
+}
+
+export function getSalesTrend(categoryId?: number | null, rangeType: TimeRangeType = 'today'): HourlyPoint[] | DailyPoint[] {
+  if (isHourlyRange(rangeType)) {
+    return getHourlySalesTrend(categoryId, rangeType);
+  }
+  return getDailySalesTrend(categoryId, rangeType);
+}
+
 export interface ProductRank {
   rank: number;
   productId: number;
@@ -149,9 +266,9 @@ export interface ProductRank {
   salesAmount: number;
 }
 
-export function getTopProducts(limit = 10, categoryId?: number | null): ProductRank[] {
+export function getTopProducts(limit = 10, categoryId?: number | null, rangeType: TimeRangeType = 'today'): ProductRank[] {
   const db = getDb();
-  const { start, end } = getTodayRange();
+  const range = resolveTimeRange(rangeType);
   const { clause, params } = buildCategoryFilter(categoryId);
 
   const sql = `
@@ -167,14 +284,14 @@ export function getTopProducts(limit = 10, categoryId?: number | null): ProductR
     INNER JOIN products p ON p.id = oi.product_id
     INNER JOIN categories c ON c.id = p.category_id
     WHERE o.created_at >= ? AND o.created_at < ?
-    AND o.status IN ('paid', 'shipped', 'completed')
+    AND o.status IN (${VALID_ORDER_STATUSES.map(() => '?').join(',')})
     ${clause}
     GROUP BY p.id
     ORDER BY quantity DESC, sales_amount DESC
     LIMIT ?
   `;
 
-  const rows: any[] = db.prepare(sql).all(start, end, ...params, limit);
+  const rows: any[] = db.prepare(sql).all(range.start, range.end, ...VALID_ORDER_STATUSES, ...params, limit);
   return rows.map((r, idx) => ({
     rank: idx + 1,
     productId: Number(r.product_id),
@@ -194,9 +311,9 @@ export interface CategoryStat {
   percentage: number;
 }
 
-export function getCategorySales(categoryId?: number | null): CategoryStat[] {
+export function getCategorySales(categoryId?: number | null, rangeType: TimeRangeType = 'today'): CategoryStat[] {
   const db = getDb();
-  const { start, end } = getTodayRange();
+  const range = resolveTimeRange(rangeType);
   const { clause, params } = buildCategoryFilter(categoryId);
 
   const sql = `
@@ -209,12 +326,12 @@ export function getCategorySales(categoryId?: number | null): CategoryStat[] {
     INNER JOIN order_items oi ON oi.order_id = o.id
     INNER JOIN categories c ON c.id = oi.category_id
     WHERE o.created_at >= ? AND o.created_at < ?
-    AND o.status IN ('paid', 'shipped', 'completed')
+    AND o.status IN (${VALID_ORDER_STATUSES.map(() => '?').join(',')})
     ${clause}
     GROUP BY c.id
     ORDER BY sales_amount DESC
   `;
-  const rows: any[] = db.prepare(sql).all(start, end, ...params);
+  const rows: any[] = db.prepare(sql).all(range.start, range.end, ...VALID_ORDER_STATUSES, ...params);
 
   const total = rows.reduce((sum, r) => sum + Number(r.sales_amount || 0), 0);
 
@@ -281,14 +398,108 @@ export function getLowStockAlerts(limit = 20, categoryId?: number | null): LowSt
   });
 }
 
-export function getDashboardData(categoryId?: number | null) {
+export interface RefundMetrics {
+  refundOrderCount: number;
+  refundAmount: number;
+  refundRate: number;
+  totalOrderCount: number;
+}
+
+export function getRefundMetrics(categoryId?: number | null, rangeType: TimeRangeType = 'today'): RefundMetrics {
+  const db = getDb();
+  const range = resolveTimeRange(rangeType);
+  const { clause, params } = buildCategoryFilter(categoryId);
+
+  const validSql = `
+    SELECT COUNT(DISTINCT o.id) AS valid_count
+    FROM orders o
+    INNER JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.created_at >= ? AND o.created_at < ?
+    AND o.status IN (${VALID_ORDER_STATUSES.map(() => '?').join(',')})
+    ${clause}
+  `;
+  const validParams = [range.start, range.end, ...VALID_ORDER_STATUSES, ...params];
+  const validRow: any = db.prepare(validSql).get(...validParams);
+
+  const refundSql = `
+    SELECT
+      COUNT(DISTINCT o.id) AS refund_count,
+      COALESCE(SUM(o.refund_amount), 0) AS refund_amount
+    FROM orders o
+    INNER JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.created_at >= ? AND o.created_at < ?
+    AND o.status = ?
+    ${clause}
+  `;
+  const refundParams = [range.start, range.end, REFUND_ORDER_STATUS, ...params];
+  const refundRow: any = db.prepare(refundSql).get(...refundParams);
+
+  const validCount = Number(validRow.valid_count || 0);
+  const refundCount = Number(refundRow.refund_count || 0);
+  const refundAmount = Number(refundRow.refund_amount || 0);
+  const totalOrderCount = validCount + refundCount;
+  const refundRate = totalOrderCount > 0 ? Number(((refundCount / totalOrderCount) * 100).toFixed(2)) : 0;
+
   return {
-    metrics: getCoreMetrics(categoryId),
-    trend: getHourlySalesTrend(categoryId),
-    topProducts: getTopProducts(10, categoryId),
-    categorySales: getCategorySales(categoryId),
+    refundOrderCount: refundCount,
+    refundAmount,
+    refundRate,
+    totalOrderCount,
+  };
+}
+
+export interface CategoryRefundStat {
+  categoryId: number;
+  categoryName: string;
+  refundAmount: number;
+  refundOrderCount: number;
+  percentage: number;
+}
+
+export function getCategoryRefundRank(categoryId?: number | null, rangeType: TimeRangeType = 'today'): CategoryRefundStat[] {
+  const db = getDb();
+  const range = resolveTimeRange(rangeType);
+  const { clause, params } = buildCategoryFilter(categoryId);
+
+  const sql = `
+    SELECT
+      c.id AS category_id,
+      c.name AS category_name,
+      COALESCE(SUM(o.refund_amount), 0) AS refund_amount,
+      COUNT(DISTINCT o.id) AS refund_order_count
+    FROM orders o
+    INNER JOIN order_items oi ON oi.order_id = o.id
+    INNER JOIN categories c ON c.id = oi.category_id
+    WHERE o.created_at >= ? AND o.created_at < ?
+    AND o.status = ?
+    ${clause}
+    GROUP BY c.id
+    ORDER BY refund_amount DESC
+  `;
+  const rows: any[] = db.prepare(sql).all(range.start, range.end, REFUND_ORDER_STATUS, ...params);
+
+  const totalRefund = rows.reduce((sum, r) => sum + Number(r.refund_amount || 0), 0);
+
+  return rows.map(r => ({
+    categoryId: Number(r.category_id),
+    categoryName: String(r.category_name),
+    refundAmount: Number(r.refund_amount),
+    refundOrderCount: Number(r.refund_order_count),
+    percentage: totalRefund > 0 ? Number(((Number(r.refund_amount) / totalRefund) * 100).toFixed(2)) : 0,
+  }));
+}
+
+export function getDashboardData(categoryId?: number | null, rangeType: TimeRangeType = 'today') {
+  return {
+    metrics: getCoreMetrics(categoryId, rangeType),
+    trend: getSalesTrend(categoryId, rangeType),
+    topProducts: getTopProducts(10, categoryId, rangeType),
+    categorySales: getCategorySales(categoryId, rangeType),
     lowStock: getLowStockAlerts(20, categoryId),
     categories: getAllCategories(),
+    refundMetrics: getRefundMetrics(categoryId, rangeType),
+    categoryRefundRank: getCategoryRefundRank(categoryId, rangeType),
     updatedAt: new Date().toISOString(),
+    rangeType,
   };
 }

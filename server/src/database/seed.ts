@@ -69,7 +69,7 @@ export function seedMockData(): {
   );
   const categoryIds: Record<string, number> = {};
   for (const cat of CATEGORIES) {
-    const result = insertCategory.run(cat.name, formatDate(new Date(now.getTime() - rand(30, 90) * 86400000)));
+    const result = insertCategory.run(cat.name, formatDate(new Date(now.getTime() - rand(60, 120) * 86400000)));
     categoryIds[cat.name] = Number(result.lastInsertRowid);
   }
 
@@ -86,7 +86,7 @@ export function seedMockData(): {
         name,
         catId,
         price,
-        formatDate(new Date(now.getTime() - rand(10, 60) * 86400000))
+        formatDate(new Date(now.getTime() - rand(30, 90) * 86400000))
       );
       productIds.push({
         id: Number(result.lastInsertRowid),
@@ -128,17 +128,28 @@ export function seedMockData(): {
   let orderCount = 0;
   let orderItemCount = 0;
 
-  const totalHours = 48;
-  const ordersPerHourAvg = 18;
+  const totalDays = 35;
+  const ordersPerDayAvg = 200;
 
-  for (let h = totalHours - 1; h >= 0; h--) {
-    const hourStart = new Date(now.getTime() - h * 3600000);
-    const ordersThisHour = Math.max(3, rand(Math.floor(ordersPerHourAvg * 0.6), Math.floor(ordersPerHourAvg * 1.4)));
+  for (let d = totalDays - 1; d >= 0; d--) {
+    const dayStart = new Date(now.getTime() - d * 86400000);
+    const dayOfWeek = dayStart.getDay();
+    const weekdayFactor = (dayOfWeek === 0 || dayOfWeek === 6) ? 1.3 : 1.0;
+    const weekFactor = d < 7 ? 1.0 : (d < 14 ? 0.9 : 0.8);
+    const ordersThisDay = Math.max(20, Math.floor(ordersPerDayAvg * weekdayFactor * weekFactor * randFloat(0.7, 1.3)));
 
-    for (let o = 0; o < ordersThisHour; o++) {
+    for (let o = 0; o < ordersThisDay; o++) {
       orderCounter++;
+      const orderHour = rand(6, 23);
+      const orderMinute = rand(0, 59);
+      const orderSecond = rand(0, 59);
       const orderDate = new Date(
-        hourStart.getTime() + rand(0, 3599) * 1000
+        dayStart.getFullYear(),
+        dayStart.getMonth(),
+        dayStart.getDate(),
+        orderHour,
+        orderMinute,
+        orderSecond
       );
       const orderDateStr = formatDate(orderDate);
 
@@ -204,7 +215,7 @@ export function seedMockData(): {
         );
         orderItemCount++;
 
-        if (h < 24) {
+        if (d < 3) {
           updateInventory.run(sp.quantity, sp.quantity, orderDateStr, sp.product.id, sp.quantity);
         }
       }

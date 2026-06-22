@@ -1,16 +1,19 @@
 import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
-import type { HourlyPoint } from '../types';
+import type { TrendPoint, TimeRangeType } from '../types';
 
 interface Props {
-  data: HourlyPoint[];
+  data: TrendPoint[];
+  rangeType: TimeRangeType;
 }
 
-export const TrendChart: React.FC<Props> = ({ data }) => {
+export const TrendChart: React.FC<Props> = ({ data, rangeType }) => {
   const option = useMemo(() => {
-    const xAxis = data.map(d => d.hourLabel);
+    const isHourly = rangeType === 'today';
+    const xAxis = data.map(d => isHourly ? (d as any).hourLabel : (d as any).dayLabel);
     const sales = data.map(d => d.sales);
     const orders = data.map(d => d.orders);
+    const title = isHourly ? '近 24 小时销售趋势' : '销售趋势';
 
     return {
       backgroundColor: 'transparent',
@@ -61,7 +64,7 @@ export const TrendChart: React.FC<Props> = ({ data }) => {
         axisLabel: {
           color: '#7297bf',
           fontSize: 11,
-          interval: 2,
+          interval: isHourly ? 2 : 'auto',
           hideOverlap: true,
         },
       },
@@ -127,7 +130,7 @@ export const TrendChart: React.FC<Props> = ({ data }) => {
           name: '订单数',
           type: 'bar',
           yAxisIndex: 1,
-          barWidth: 12,
+          barWidth: isHourly ? 12 : 18,
           itemStyle: {
             color: {
               type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
@@ -142,11 +145,13 @@ export const TrendChart: React.FC<Props> = ({ data }) => {
         },
       ],
     };
-  }, [data]);
+  }, [data, rangeType]);
+
+  const titleText = rangeType === 'today' ? '近 24 小时销售趋势' : '近 ' + (rangeType === '7days' ? '7 天' : '30 天') + ' 销售趋势';
 
   return (
     <div className="chart-card trend-chart">
-      <div className="card-title"><span className="bar" />近 24 小时销售趋势</div>
+      <div className="card-title"><span className="bar" />{titleText}</div>
       <div className="chart-body">
         <ReactECharts
           option={option}
